@@ -39,39 +39,51 @@ button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
     <p id="msg" role="status" aria-live="polite"></p>
   </form>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js" defer onerror="(function(){var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js';document.head.appendChild(s)})()"></script>
 <script>
 {
-  const DATA = { salt: 'V3CdyyPFcRt/UNSdkakWSw==', iv: '3UHe/EtYWIm0z2Ql', iter: 600000, parts: 8 };
+  const D = { salt: 'Wfi8yZ64IKpOe8ZcjAguQg==', iter: 600000, ids: ["2077103816631994", "2077316759944033", "2078457713163271", "2081258276216548", "2085987905743585", "2087166818959027", "2087610445581331"] };
   const champ = document.getElementById('code');
   const bouton = document.getElementById('go');
   const msg = document.getElementById('msg');
-  const octets = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const propre = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   champ.addEventListener('input', () => {
     const v = propre(champ.value);
     champ.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v;
     msg.textContent = '';
     msg.className = '';
   });
-  let chiffre = null;
-  async function charger() {
-    if (chiffre) return chiffre;
-    const noms = Array.from({ length: DATA.parts }, (_, i) => 'd/p' + String(i + 1).padStart(2, '0') + '.txt');
-    const textes = await Promise.all(noms.map(async (n) => {
-      const r = await fetch(n, { cache: 'no-cache' });
-      if (!r.ok) throw new Error('fichier manquant');
-      return (await r.text()).trim();
-    }));
-    chiffre = octets(textes.join(''));
-    return chiffre;
+  const estTexte = (b) => b.length > 0 && b.every((x) => (x >= 65 && x <= 90) || (x >= 97 && x <= 122) || (x >= 48 && x <= 57) || x === 43 || x === 47 || x === 61 || x === 10 || x === 13);
+  async function octets(nom) {
+    const r = await fetch(nom, { cache: 'no-cache' });
+    if (!r.ok) throw new Error('fichier manquant');
+    const b = new Uint8Array(await r.arrayBuffer());
+    return estTexte(b) ? b64(new TextDecoder().decode(b).replace(/\s+/g, '')) : b;
   }
-  async function ouvrir(code) {
-    const donnees = await charger();
+  async function cleDe(code) {
     const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
-    const cle = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: octets(DATA.salt), iterations: DATA.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-    const clair = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: octets(DATA.iv) }, cle, donnees);
-    const flux = new Blob([clair]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return await new Response(flux).text();
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(D.salt), iterations: D.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  }
+  const ouvrirFichier = async (cle, b) => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, cle, b.slice(12)));
+  async function attendreD3() {
+    for (let i = 0; i < 40 && !window.d3; i++) await new Promise((r) => setTimeout(r, 150));
+    if (!window.d3) throw new Error('fichier manquant');
+  }
+  function monter(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    document.title = doc.title;
+    document.querySelectorAll('head style').forEach((n) => n.remove());
+    const scripts = [];
+    [...doc.head.children].forEach((n) => {
+      if (n.tagName === 'SCRIPT') scripts.push(n.textContent);
+      else if (n.tagName !== 'TITLE') document.head.append(document.importNode(n, true));
+    });
+    const corps = document.importNode(doc.body, true);
+    corps.querySelectorAll('script').forEach((s) => { scripts.push(s.textContent); s.remove(); });
+    document.body.replaceWith(corps);
+    scripts.forEach((t) => { const s = document.createElement('script'); s.textContent = t; document.body.append(s); });
+    window.scrollTo(0, 0);
   }
   document.getElementById('f').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -81,14 +93,26 @@ button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
     bouton.disabled = true;
     msg.className = '';
     msg.textContent = 'Ouverture…';
+    let etape = 'code';
     try {
-      const page = await ouvrir(code);
-      document.open();
-      document.write(page);
-      document.close();
+      const cle = await cleDe(code);
+      etape = 'charge';
+      const morceaux = await Promise.all([1, 2, 3, 4].map((i) => octets('d/c' + i + '.bin')));
+      const coeur = new Uint8Array(morceaux.reduce((n, m) => n + m.length, 0));
+      morceaux.reduce((o, m) => { coeur.set(m, o); return o + m.length; }, 0);
+      etape = 'code';
+      const zip = await ouvrirFichier(cle, coeur);
+      etape = 'charge';
+      let html = await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      const image = async (nom, type) => URL.createObjectURL(new Blob([await ouvrirFichier(cle, await octets(nom))], { type }));
+      const urls = await Promise.all(D.ids.map((id) => image('d/' + id + '.bin', 'image/webp')));
+      D.ids.forEach((id, i) => { html = html.split('__IMG_' + id + '__').join(urls[i]); });
+      html = html.split('__LOGO__').join(await image('d/l.bin', 'image/png'));
+      await attendreD3();
+      monter(html);
     } catch (err) {
       bouton.disabled = false;
-      msg.textContent = err && err.message === 'fichier manquant' ? 'Le rapport n’a pas pu se charger. Vérifiez la connexion et réessayez.' : 'Code incorrect.';
+      msg.textContent = etape === 'code' && !(err && err.message === 'fichier manquant') ? 'Code incorrect.' : 'Le rapport n’a pas pu se charger. Vérifiez la connexion et réessayez.';
       msg.className = 'err';
       champ.select();
     }
